@@ -69,7 +69,7 @@ class App:
             (100, "Random", self.randomize),
             (80, "Clear", self.clear),
             (40, "-", lambda: self.change_speed(-1)),
-            (90, lambda: f"{SPEEDS[self.speed]} gen/s", None),
+            (90, lambda: f"{SPEEDS[self.speed]} gen/s", self.cycle_speed),
             (40, "+", lambda: self.change_speed(1)),
         ]
         gap = 8
@@ -100,6 +100,9 @@ class App:
     def change_speed(self, delta):
         self.speed = max(0, min(len(SPEEDS) - 1, self.speed + delta))
 
+    def cycle_speed(self):
+        self.speed = (self.speed + 1) % len(SPEEDS)
+
     # Input
 
     def cell_at(self, pos):
@@ -127,7 +130,7 @@ class App:
                 self.paint_to(event.pos)
             else:
                 for button in self.buttons:
-                    if button.action and button.rect.collidepoint(event.pos):
+                    if button.rect.collidepoint(event.pos):
                         button.action()
         elif event.type == pygame.MOUSEMOTION and self.paint is not None:
             self.paint_to(event.pos)
@@ -151,8 +154,11 @@ class App:
         if not self.playing:
             return
         self.elapsed += seconds
-        if self.elapsed >= 1 / SPEEDS[self.speed]:
-            self.elapsed = 0.0
+        interval = 1 / SPEEDS[self.speed]
+        if self.elapsed >= interval:
+            # Keep the leftover time so the average rate stays on target,
+            # but never queue up extra steps after a stall.
+            self.elapsed %= interval
             self.life.step()
 
     def draw(self, surface, mouse_pos):
