@@ -1,176 +1,202 @@
+"""Pygame front end for the Game of Life engine in life.py."""
 import pygame
-import sys
-from game_window_class import *
-from button_class import *
 
-# Declare constants
-WIDTH, HEIGHT = 1000, 988
-BACKGROUND =  (199, 199, 199)
+from life import Life
+
+GRID_CELLS = 40
+MAX_CELL_SIZE = 20
+MIN_WIDTH = 640
+MARGIN = 24
+HEADER = 100
+SCREEN_MARGIN = 100  # room for the menu bar, title bar and Dock
+SPEEDS = (1, 2, 5, 10, 20, 30)  # generations per second
 FPS = 60
 
-#-----------------------Setting Events Functions-------------------------------#
+BACKGROUND = (17, 19, 24)
+BOARD = (27, 30, 38)
+GRID_LINE = (39, 43, 54)
+ALIVE = (94, 234, 172)
+BUTTON = (39, 43, 54)
+BUTTON_HOVER = (58, 64, 80)
+ACCENT = (52, 160, 120)
+ACCENT_HOVER = (64, 186, 141)
+TEXT = (236, 239, 244)
+MUTED = (139, 147, 165)
 
-def get_events():
-    global running
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
 
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            mouse_pos = pygame.mouse.get_pos()
-            if mouse_on_grid(mouse_pos):
-                click_cell(mouse_pos)
+class Button:
+    def __init__(self, x, width, label, action, accent=False):
+        self.rect = pygame.Rect(x, 16, width, 40)
+        self.label = label  # a string, or a function returning one
+        self.action = action
+        self.accent = accent
+
+    def draw(self, surface, font, mouse_pos):
+        hovered = self.rect.collidepoint(mouse_pos)
+        if self.accent:
+            color = ACCENT_HOVER if hovered else ACCENT
+        else:
+            color = BUTTON_HOVER if hovered else BUTTON
+        pygame.draw.rect(surface, color, self.rect, border_radius=10)
+        label = self.label() if callable(self.label) else self.label
+        text = font.render(label, True, TEXT)
+        surface.blit(text, text.get_rect(center=self.rect.center))
+
+
+class App:
+    def __init__(self, screen_height):
+        available = screen_height - SCREEN_MARGIN - HEADER - MARGIN
+        self.cell = max(4, min(MAX_CELL_SIZE, available // GRID_CELLS))
+        self.life = Life(GRID_CELLS, GRID_CELLS)
+
+        board = GRID_CELLS * self.cell
+        width = max(MIN_WIDTH, board + 2 * MARGIN)
+        self.size = (width, HEADER + board + MARGIN)
+        self.board = pygame.Rect((width - board) // 2, HEADER, board, board)
+
+        self.playing = False
+        self.speed = 2  # index into SPEEDS
+        self.elapsed = 0.0
+        self.paint = None  # True or False while dragging on the board
+        self.last_painted = None
+        self.buttons = self.make_buttons()
+        self.font = pygame.font.SysFont("helveticaneue,arial", 17)
+
+    def make_buttons(self):
+        specs = [
+            (110, lambda: "Pause" if self.playing else "Play", self.toggle_playing),
+            (80, "Step", self.step),
+            (100, "Random", self.randomize),
+            (80, "Clear", self.clear),
+            (40, "-", lambda: self.change_speed(-1)),
+            (90, lambda: f"{SPEEDS[self.speed]} gen/s", None),
+            (40, "+", lambda: self.change_speed(1)),
+        ]
+        gap = 8
+        x = (self.size[0] - sum(w for w, _, _ in specs) - gap * (len(specs) - 1)) // 2
+        buttons = []
+        for width, label, action in specs:
+            buttons.append(Button(x, width, label, action, accent=not buttons))
+            x += width + gap
+        return buttons
+
+    # Actions
+
+    def toggle_playing(self):
+        self.playing = not self.playing
+        self.elapsed = 0.0
+
+    def step(self):
+        self.playing = False
+        self.life.step()
+
+    def randomize(self):
+        self.life.randomize()
+
+    def clear(self):
+        self.playing = False
+        self.life.clear()
+
+    def change_speed(self, delta):
+        self.speed = max(0, min(len(SPEEDS) - 1, self.speed + delta))
+
+    # Input
+
+    def cell_at(self, pos):
+        return ((pos[0] - self.board.left) // self.cell,
+                (pos[1] - self.board.top) // self.cell)
+
+    def paint_to(self, pos):
+        """Paint from the last painted cell to pos, so fast drags leave no gaps."""
+        if not self.board.collidepoint(pos):
+            self.last_painted = None
+            return
+        x1, y1 = self.cell_at(pos)
+        x0, y0 = self.last_painted or (x1, y1)
+        steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for i in range(steps + 1):
+            self.life.set(round(x0 + (x1 - x0) * i / steps),
+                          round(y0 + (y1 - y0) * i / steps), self.paint)
+        self.last_painted = (x1, y1)
+
+    def handle(self, event):
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.board.collidepoint(event.pos):
+                self.paint = not self.life.is_alive(*self.cell_at(event.pos))
+                self.last_painted = None
+                self.paint_to(event.pos)
             else:
-                for button in buttons:
-                    button.click()
+                for button in self.buttons:
+                    if button.action and button.rect.collidepoint(event.pos):
+                        button.action()
+        elif event.type == pygame.MOUSEMOTION and self.paint is not None:
+            self.paint_to(event.pos)
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            self.paint = None
+        elif event.type == pygame.KEYDOWN:
+            actions = {
+                pygame.K_SPACE: self.toggle_playing,
+                pygame.K_RIGHT: self.step,
+                pygame.K_r: self.randomize,
+                pygame.K_c: self.clear,
+                pygame.K_UP: lambda: self.change_speed(1),
+                pygame.K_DOWN: lambda: self.change_speed(-1),
+            }
+            if event.key in actions:
+                actions[event.key]()
 
-def update():
-    game_window.update()
-    for button in buttons:
-        button.update(mouse_pos, game_state=state)
+    # Frame
 
-def draw():
-    window.fill(BACKGROUND)
-    for button in buttons:
-        button.draw()
-    game_window.draw()
+    def update(self, seconds):
+        if not self.playing:
+            return
+        self.elapsed += seconds
+        if self.elapsed >= 1 / SPEEDS[self.speed]:
+            self.elapsed = 0.0
+            self.life.step()
 
-#-----------------------Running Events Functions-------------------------------#
+    def draw(self, surface, mouse_pos):
+        surface.fill(BACKGROUND)
+        for button in self.buttons:
+            button.draw(surface, self.font, mouse_pos)
 
-def running_get_events():
-    global running
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
+        status = (f"Generation {self.life.generation}    Population {self.life.population}"
+                  "    Space: play/pause    Right arrow: step")
+        text = self.font.render(status, True, MUTED)
+        surface.blit(text, text.get_rect(center=(self.size[0] // 2, 78)))
 
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            mouse_pos = pygame.mouse.get_pos()
-            if mouse_on_grid(mouse_pos):
-                click_cell(mouse_pos)
+        pygame.draw.rect(surface, BOARD, self.board)
+        for i in range(GRID_CELLS + 1):
+            offset = i * self.cell
+            x, y = self.board.left + offset, self.board.top + offset
+            pygame.draw.line(surface, GRID_LINE, (x, self.board.top), (x, self.board.bottom))
+            pygame.draw.line(surface, GRID_LINE, (self.board.left, y), (self.board.right, y))
+        for x, y in self.life.live_cells:
+            rect = (self.board.left + x * self.cell + 1, self.board.top + y * self.cell + 1,
+                    self.cell - 1, self.cell - 1)
+            pygame.draw.rect(surface, ALIVE, rect, border_radius=3)
+
+
+def main():
+    pygame.init()
+    app = App(pygame.display.Info().current_h)
+    screen = pygame.display.set_mode(app.size)
+    pygame.display.set_caption("Conway's Game of Life")
+    clock = pygame.time.Clock()
+
+    running = True
+    while running:
+        seconds = clock.tick(FPS) / 1000
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
             else:
-                for button in buttons:
-                    button.click()
+                app.handle(event)
+        app.update(seconds)
+        app.draw(screen, pygame.mouse.get_pos())
+        pygame.display.flip()
+    pygame.quit()
 
-def running_update():
-    game_window.update()
-    for button in buttons:
-        button.update(mouse_pos, game_state=state)
-    if frame_count % (FPS // 5) == 0:
-        game_window.evaluate()
 
-def running_draw():
-    window.fill(BACKGROUND)
-    for button in buttons:
-        button.draw()
-    game_window.draw()
-
-#-----------------------Paused Events Functions--------------------------------#
-
-def paused_get_events():
-    global running
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
-
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            mouse_pos = pygame.mouse.get_pos()
-            if mouse_on_grid(mouse_pos):
-                click_cell(mouse_pos)
-            else:
-                for button in buttons:
-                    button.click()
-
-def paused_update():
-    game_window.update()
-    for button in buttons:
-        button.update(mouse_pos, game_state=state)
-
-def paused_draw():
-    window.fill(BACKGROUND)
-    for button in buttons:
-        button.draw()
-    game_window.draw()
-
-#-----------------------End Settings Functions---------------------------------#
-
-# Determines where mouse is on grid
-def mouse_on_grid(pos):
-    if pos[0] > 100 and pos[0] < WIDTH - 100:
-        if pos[1] > 180 and pos[0] < HEIGHT - 20:
-            return True
-    return False
-
-# Updates grid when cell is clicked
-def click_cell(pos):
-    grid_pos = [pos[0] - 100, pos[1] - 180]
-
-    grid_pos[0] = grid_pos[0] // 20
-    grid_pos[1] = grid_pos[1] // 20
-
-    if game_window.grid[grid_pos[1]][grid_pos[0]].alive:
-        game_window.grid[grid_pos[1]][grid_pos[0]].alive = False
-    else:
-        game_window.grid[grid_pos[1]][grid_pos[0]].alive = True
-
-# Creates run, pause, reset, and resume buttons
-def make_buttons():
-    buttons = []
-    buttons.append(Button(window, WIDTH//5 - 50, 50, 100, 35, text='RUN', color=(28, 111, 51), hover_color=(48, 131, 81),
-        bold_text=True, function=run_game, state='setting'))
-    buttons.append(Button(window, WIDTH//2 - 50, 50, 100, 35, text='PAUSE', color=(18, 104, 135), hover_color=(51, 168, 212),
-        bold_text=True, function=pause_game, state='running'))
-    buttons.append(Button(window, WIDTH//1.2 - 80, 50, 100, 35, text='RESET', color=(117, 14, 14), hover_color=(217, 54, 54),
-        bold_text=True, function=reset_game, state='paused'))
-    buttons.append(Button(window, WIDTH//5 - 50, 50, 100, 35, text='RESUME', color=(28, 111, 51), hover_color=(48, 131, 81),
-        bold_text=True, function=run_game, state='paused'))
-    return buttons
-
-# Functions for changing game states
-def run_game():
-    global state
-    state = 'running'
-
-def pause_game():
-    global state
-    state = 'paused'
-
-def reset_game():
-    global state
-    state = 'setting'
-    game_window.reset_grid()
-
-# Start window and declare variables
-pygame.init()
-window = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("Conway's Game of Life")
-clock = pygame.time.Clock()
-game_window = Game_window(window, 100, 180)
-buttons = make_buttons()
-state = 'setting'
-frame_count = 0
-
-# Initialize game to running
-running = True
-
-# Run the game
-while running:
-    frame_count += 1
-    mouse_pos = pygame.mouse.get_pos()
-    if state == 'setting':
-        get_events()
-        update()
-        draw()
-    if state == 'running':
-        running_get_events()
-        running_update()
-        running_draw()
-    if state == 'paused':
-        paused_get_events()
-        paused_update()
-        paused_draw()
-    pygame.display.update()
-    clock.tick(FPS)
-
-# Close window once done
-pygame.quit()
-sys.exit()
+if __name__ == "__main__":
+    main()
