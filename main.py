@@ -129,13 +129,19 @@ class App:
         ax, ay = anchor or self.board.center
         dx, dy = ax - self.board.left, ay - self.board.top
         x, y = self.view_x + dx / self.cell, self.view_y + dy / self.cell
-        self.cell = max(MIN_CELL_SIZE, min(MAX_CELL_SIZE, self.cell * ZOOM_STEP ** steps))
+        # Center can zoom out past the usual minimum; don't snap back from there
+        smallest = min(MIN_CELL_SIZE, self.cell)
+        self.cell = max(smallest, min(MAX_CELL_SIZE, self.cell * ZOOM_STEP ** steps))
         self.view_x, self.view_y = x - dx / self.cell, y - dy / self.cell
 
     def center(self):
-        """Center the view on the live cells, or on the origin if there are none."""
+        """Fit every live cell on screen, zooming out as far as that takes."""
         cells = self.life.live_cells or {(0, 0)}
         xs, ys = [x for x, _ in cells], [y for _, y in cells]
+        # The extra 4 cells leave a margin around the pattern
+        self.cell = min(CELL_SIZE,
+                        self.board.width / (max(xs) - min(xs) + 5),
+                        self.board.height / (max(ys) - min(ys) + 5))
         self.view_x = (min(xs) + max(xs) + 1) / 2 - self.board.width / self.cell / 2
         self.view_y = (min(ys) + max(ys) + 1) / 2 - self.board.height / self.cell / 2
 
@@ -181,6 +187,8 @@ class App:
         elif event.type == pygame.MOUSEWHEEL:
             x = getattr(event, "precise_x", event.x)
             y = getattr(event, "precise_y", event.y)
+            if event.flipped:  # undo "natural scrolling" to get the physical direction
+                x, y = -x, -y
             if pygame.key.get_mods() & (pygame.KMOD_META | pygame.KMOD_CTRL):
                 self.zoom(y, pygame.mouse.get_pos())
             else:
@@ -221,7 +229,7 @@ class App:
             button.draw(surface, self.font, mouse_pos)
 
         status = (f"Generation {self.life.generation}    Population {self.life.population}"
-                  "    Right-drag or scroll: move    Cmd+scroll: zoom    F: center")
+                  "    Right-drag or scroll: move    Cmd+scroll: zoom    F: fit all")
         text = self.font.render(status, True, MUTED)
         surface.blit(text, text.get_rect(center=(self.size[0] // 2, 78)))
         self.draw_board(surface)
@@ -251,7 +259,9 @@ class App:
         for x, y in self.life.live_cells:
             if left <= x <= right and top <= y <= bottom:
                 sx, sy = screen_x(x), screen_y(y)
-                rect = (sx + gap, sy + gap, screen_x(x + 1) - sx - gap, screen_y(y + 1) - sy - gap)
+                # At least 2px, so cells stay visible when zoomed far out
+                rect = (sx + gap, sy + gap, max(2, screen_x(x + 1) - sx - gap),
+                        max(2, screen_y(y + 1) - sy - gap))
                 pygame.draw.rect(surface, ALIVE, rect, border_radius=radius)
         surface.set_clip(None)
 
