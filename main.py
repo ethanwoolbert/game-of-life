@@ -1,12 +1,18 @@
 """Pygame front end for the Game of Life engine in life.py."""
+import math
+
 import pygame
 
 from life import Life
 
-GRID_CELLS = 40
-MAX_CELL_SIZE = 20
-MIN_WIDTH = 640
+WIDTH = 1000
+MAX_HEIGHT = 920
+CELL_SIZE = 20  # starting zoom, in pixels per cell
+MIN_CELL_SIZE, MAX_CELL_SIZE = 3, 40
+ZOOM_STEP = 1.15
+SCROLL_PIXELS = 20  # how far one scroll notch pans
 MARGIN = 24
+RANDOM_MAX = 100  # widest random patch, in cells, to keep the frame rate up
 HEADER = 100
 SCREEN_MARGIN = 100  # room for the menu bar, title bar and Dock
 SPEEDS = (1, 2, 5, 10, 20, 30)  # generations per second
@@ -45,14 +51,16 @@ class Button:
 
 class App:
     def __init__(self, screen_height):
-        available = screen_height - SCREEN_MARGIN - HEADER - MARGIN
-        self.cell = max(4, min(MAX_CELL_SIZE, available // GRID_CELLS))
-        self.life = Life(GRID_CELLS, GRID_CELLS)
+        height = min(MAX_HEIGHT, screen_height - SCREEN_MARGIN)
+        self.size = (WIDTH, height)
+        self.board = pygame.Rect(MARGIN, HEADER, WIDTH - 2 * MARGIN, height - HEADER - MARGIN)
+        self.life = Life()
 
-        board = GRID_CELLS * self.cell
-        width = max(MIN_WIDTH, board + 2 * MARGIN)
-        self.size = (width, HEADER + board + MARGIN)
-        self.board = pygame.Rect((width - board) // 2, HEADER, board, board)
+        # The camera: zoom level, and the plane position at the board's top-left corner
+        self.cell = CELL_SIZE
+        self.view_x = 0.0
+        self.view_y = 0.0
+        self.pan_from = None  # mouse position while dragging the view
 
         self.playing = False
         self.speed = 2  # index into SPEEDS
@@ -68,6 +76,7 @@ class App:
             (80, "Step", self.step),
             (100, "Random", self.randomize),
             (80, "Clear", self.clear),
+            (90, "Center", self.center),
             (40, "-", lambda: self.change_speed(-1)),
             (90, lambda: f"{SPEEDS[self.speed]} gen/s", self.cycle_speed),
             (40, "+", lambda: self.change_speed(1)),
@@ -91,7 +100,12 @@ class App:
         self.life.step()
 
     def randomize(self):
-        self.life.randomize()
+        """Fill the middle of the view."""
+        left, top = self.cell_at(self.board.topleft)
+        right, bottom = self.cell_at((self.board.right - 1, self.board.bottom - 1))
+        cols, rows = right - left + 1, bottom - top + 1
+        width, height = min(cols, RANDOM_MAX), min(rows, RANDOM_MAX)
+        self.life.randomize(left + (cols - width) // 2, top + (rows - height) // 2, width, height)
 
     def clear(self):
         self.playing = False
@@ -103,11 +117,33 @@ class App:
     def cycle_speed(self):
         self.speed = (self.speed + 1) % len(SPEEDS)
 
+    # Camera
+
+    def pan(self, dx, dy):
+        """Move the view by a distance in pixels."""
+        self.view_x += dx / self.cell
+        self.view_y += dy / self.cell
+
+    def zoom(self, steps, anchor=None):
+        """Zoom in or out, keeping the plane point under the anchor in place."""
+        ax, ay = anchor or self.board.center
+        dx, dy = ax - self.board.left, ay - self.board.top
+        x, y = self.view_x + dx / self.cell, self.view_y + dy / self.cell
+        self.cell = max(MIN_CELL_SIZE, min(MAX_CELL_SIZE, self.cell * ZOOM_STEP ** steps))
+        self.view_x, self.view_y = x - dx / self.cell, y - dy / self.cell
+
+    def center(self):
+        """Center the view on the live cells, or on the origin if there are none."""
+        cells = self.life.live_cells or {(0, 0)}
+        xs, ys = [x for x, _ in cells], [y for _, y in cells]
+        self.view_x = (min(xs) + max(xs) + 1) / 2 - self.board.width / self.cell / 2
+        self.view_y = (min(ys) + max(ys) + 1) / 2 - self.board.height / self.cell / 2
+
     # Input
 
     def cell_at(self, pos):
-        return ((pos[0] - self.board.left) // self.cell,
-                (pos[1] - self.board.top) // self.cell)
+        return (math.floor(self.view_x + (pos[0] - self.board.left) / self.cell),
+                math.floor(self.view_y + (pos[1] - self.board.top) / self.cell))
 
     def paint_to(self, pos):
         """Paint from the last painted cell to pos, so fast drags leave no gaps."""
@@ -132,8 +168,23 @@ class App:
                 for button in self.buttons:
                     if button.rect.collidepoint(event.pos):
                         button.action()
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (2, 3):
+            if self.board.collidepoint(event.pos):
+                self.pan_from = event.pos
+        elif event.type == pygame.MOUSEMOTION and self.pan_from is not None:
+            self.pan(self.pan_from[0] - event.pos[0], self.pan_from[1] - event.pos[1])
+            self.pan_from = event.pos
         elif event.type == pygame.MOUSEMOTION and self.paint is not None:
             self.paint_to(event.pos)
+        elif event.type == pygame.MOUSEBUTTONUP and event.button in (2, 3):
+            self.pan_from = None
+        elif event.type == pygame.MOUSEWHEEL:
+            x = getattr(event, "precise_x", event.x)
+            y = getattr(event, "precise_y", event.y)
+            if pygame.key.get_mods() & (pygame.KMOD_META | pygame.KMOD_CTRL):
+                self.zoom(y, pygame.mouse.get_pos())
+            else:
+                self.pan(x * SCROLL_PIXELS, -y * SCROLL_PIXELS)
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             self.paint = None
         elif event.type == pygame.KEYDOWN:
@@ -142,6 +193,9 @@ class App:
                 pygame.K_RIGHT: self.step,
                 pygame.K_r: self.randomize,
                 pygame.K_c: self.clear,
+                pygame.K_f: self.center,
+                pygame.K_EQUALS: lambda: self.zoom(1),
+                pygame.K_MINUS: lambda: self.zoom(-1),
                 pygame.K_UP: lambda: self.change_speed(1),
                 pygame.K_DOWN: lambda: self.change_speed(-1),
             }
@@ -167,20 +221,39 @@ class App:
             button.draw(surface, self.font, mouse_pos)
 
         status = (f"Generation {self.life.generation}    Population {self.life.population}"
-                  "    Space: play/pause    Right arrow: step")
+                  "    Right-drag or scroll: move    Cmd+scroll: zoom    F: center")
         text = self.font.render(status, True, MUTED)
         surface.blit(text, text.get_rect(center=(self.size[0] // 2, 78)))
+        self.draw_board(surface)
 
-        pygame.draw.rect(surface, BOARD, self.board)
-        for i in range(GRID_CELLS + 1):
-            offset = i * self.cell
-            x, y = self.board.left + offset, self.board.top + offset
-            pygame.draw.line(surface, GRID_LINE, (x, self.board.top), (x, self.board.bottom))
-            pygame.draw.line(surface, GRID_LINE, (self.board.left, y), (self.board.right, y))
+    def draw_board(self, surface):
+        board, size = self.board, self.cell
+        pygame.draw.rect(surface, BOARD, board)
+        surface.set_clip(board)
+
+        # Screen position of plane coordinate (x, y), rounded so cells line up with the grid
+        def screen_x(x):
+            return board.left + math.floor((x - self.view_x) * size)
+
+        def screen_y(y):
+            return board.top + math.floor((y - self.view_y) * size)
+
+        left, top = self.cell_at(board.topleft)
+        right, bottom = self.cell_at(board.bottomright)
+
+        if size >= 6:  # grid lines would swamp the cells when zoomed far out
+            for x in range(left, right + 1):
+                pygame.draw.line(surface, GRID_LINE, (screen_x(x), board.top), (screen_x(x), board.bottom))
+            for y in range(top, bottom + 1):
+                pygame.draw.line(surface, GRID_LINE, (board.left, screen_y(y)), (board.right, screen_y(y)))
+
+        gap, radius = (1, 3) if size >= 6 else (0, 0)
         for x, y in self.life.live_cells:
-            rect = (self.board.left + x * self.cell + 1, self.board.top + y * self.cell + 1,
-                    self.cell - 1, self.cell - 1)
-            pygame.draw.rect(surface, ALIVE, rect, border_radius=3)
+            if left <= x <= right and top <= y <= bottom:
+                sx, sy = screen_x(x), screen_y(y)
+                rect = (sx + gap, sy + gap, screen_x(x + 1) - sx - gap, screen_y(y + 1) - sy - gap)
+                pygame.draw.rect(surface, ALIVE, rect, border_radius=radius)
+        surface.set_clip(None)
 
 
 def main():

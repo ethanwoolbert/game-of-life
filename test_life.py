@@ -18,12 +18,17 @@ class LifeTest(unittest.TestCase):
         life.step()
         self.assertEqual(life.live_cells, block)
 
-    def test_glider_wraps_around_the_board(self):
+    def test_glider_travels_without_limit(self):
         glider = {(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)}
-        life = Life(10, 10, glider)
-        for _ in range(40):  # one cell diagonally every 4 generations
+        life = Life(glider)
+        for _ in range(400):  # one cell diagonally every 4 generations
             life.step()
-        self.assertEqual(life.live_cells, glider)
+        self.assertEqual(life.live_cells, {(x + 100, y + 100) for x, y in glider})
+
+    def test_negative_coordinates(self):
+        life = Life({(-10**12 - 1, -5), (-10**12, -5), (-10**12 + 1, -5)})
+        life.step()
+        self.assertEqual(life.live_cells, {(-10**12, y) for y in (-6, -5, -4)})
 
     def test_clear_resets_generation(self):
         life = Life(live={(1, 1)})

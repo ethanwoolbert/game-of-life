@@ -1,4 +1,4 @@
-"""Conway's Game of Life on a wrapping grid. Pure Python, no UI code."""
+"""Conway's Game of Life on an unbounded plane. Pure Python, no UI code."""
 import random
 from collections import Counter
 
@@ -6,17 +6,11 @@ NEIGHBOR_OFFSETS = tuple((dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if d
 
 
 class Life:
-    """The board is stored as a set of live (x, y) cells."""
+    """The plane is stored as a set of live (x, y) cells, so it has no edges."""
 
-    def __init__(self, cols=40, rows=40, live=()):
-        if cols < 3 or rows < 3:
-            raise ValueError("the grid must be at least 3x3")
-        self.cols = cols
-        self.rows = rows
+    def __init__(self, live=()):
         self.generation = 0
-        self._live = set()
-        for x, y in live:
-            self.set(x, y)
+        self._live = set(live)
 
     @property
     def live_cells(self):
@@ -27,28 +21,30 @@ class Life:
         return len(self._live)
 
     def is_alive(self, x, y):
-        return (x % self.cols, y % self.rows) in self._live
+        return (x, y) in self._live
 
     def set(self, x, y, alive=True):
-        cell = (x % self.cols, y % self.rows)
         if alive:
-            self._live.add(cell)
+            self._live.add((x, y))
         else:
-            self._live.discard(cell)
+            self._live.discard((x, y))
 
     def clear(self):
         self._live.clear()
         self.generation = 0
 
-    def randomize(self, density=0.25, rng=random):
+    def randomize(self, left, top, cols, rows, density=0.25, rng=random):
+        """Replace everything with random cells inside the given rectangle."""
         self.clear()
-        self._live = {(x, y) for x in range(self.cols) for y in range(self.rows)
+        self._live = {(x, y)
+                      for x in range(left, left + cols)
+                      for y in range(top, top + rows)
                       if rng.random() < density}
 
     def step(self):
         """Advance one generation."""
         counts = Counter(
-            ((x + dx) % self.cols, (y + dy) % self.rows)
+            (x + dx, y + dy)
             for x, y in self._live
             for dx, dy in NEIGHBOR_OFFSETS
         )

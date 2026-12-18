@@ -3,8 +3,13 @@
     pip install -r requirements.txt
     python main.py
 
-Click or drag to draw. Space plays or pauses, Right steps, R fills randomly,
-C clears, Up and Down change the speed.
+The plane has no edges.
+
+- Draw: click or drag with the left button
+- Move: right-drag or scroll
+- Zoom: Cmd/Ctrl + scroll, or `=` and `-`
+- Space plays or pauses, Right steps, R fills the middle of the view randomly,
+  C clears, F centers on the live cells, Up and Down change the speed
 
 - `life.py`: simulation engine (pure Python)
 - `main.py`: pygame UI
