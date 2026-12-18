@@ -4,6 +4,7 @@ import math
 import pygame
 
 from life import Life
+from patterns import PATTERNS, rotate
 
 WIDTH = 1000
 MAX_HEIGHT = 920
@@ -13,7 +14,7 @@ ZOOM_STEP = 1.15
 SCROLL_PIXELS = 20  # how far one scroll notch pans
 MARGIN = 24
 RANDOM_MAX = 100  # widest random patch, in cells, to keep the frame rate up
-HEADER = 100
+HEADER = 152
 SCREEN_MARGIN = 100  # room for the menu bar, title bar and Dock
 SPEEDS = (1, 2, 5, 10, 20, 30)  # generations per second
 FPS = 60
@@ -31,15 +32,16 @@ MUTED = (139, 147, 165)
 
 
 class Button:
-    def __init__(self, x, width, label, action, accent=False):
-        self.rect = pygame.Rect(x, 16, width, 40)
+    def __init__(self, x, width, label, action, accent=False, y=16, selected=None):
+        self.rect = pygame.Rect(x, y, width, 40)
+        self.selected = selected or (lambda: False)
         self.label = label  # a string, or a function returning one
         self.action = action
         self.accent = accent
 
     def draw(self, surface, font, mouse_pos):
         hovered = self.rect.collidepoint(mouse_pos)
-        if self.accent:
+        if self.accent or self.selected():
             color = ACCENT_HOVER if hovered else ACCENT
         else:
             color = BUTTON_HOVER if hovered else BUTTON
@@ -67,7 +69,9 @@ class App:
         self.elapsed = 0.0
         self.paint = None  # True or False while dragging on the board
         self.last_painted = None
-        self.buttons = self.make_buttons()
+        self.pattern_name = None  # the pattern waiting to be pasted, if any
+        self.pattern = frozenset()
+        self.buttons = self.make_buttons() + self.make_pattern_buttons()
         self.font = pygame.font.SysFont("helveticaneue,arial", 17)
 
     def make_buttons(self):
@@ -89,7 +93,37 @@ class App:
             x += width + gap
         return buttons
 
+    def make_pattern_buttons(self):
+        font = pygame.font.SysFont("helveticaneue,arial", 17)
+        widths = [font.size(name)[0] + 20 for name in PATTERNS]
+        gap = 6
+        x = (self.size[0] - sum(widths) - gap * (len(widths) - 1)) // 2
+        buttons = []
+        for name, width in zip(PATTERNS, widths):
+            buttons.append(Button(x, width, name, lambda n=name: self.select_pattern(n), y=64,
+                                  selected=lambda n=name: self.pattern_name == n))
+            x += width + gap
+        return buttons
+
     # Actions
+
+    def select_pattern(self, name):
+        """Pick a pattern to paste. Picking it again puts it away."""
+        if name is None or name == self.pattern_name:
+            self.pattern_name, self.pattern = None, frozenset()
+        else:
+            self.pattern_name, self.pattern = name, PATTERNS[name]
+
+    def rotate_pattern(self):
+        if self.pattern:
+            self.pattern = rotate(self.pattern)
+
+    def pattern_cells(self, pos):
+        """Where the selected pattern would land if centered on the mouse."""
+        x, y = self.cell_at(pos)
+        x -= max(px for px, _ in self.pattern) // 2
+        y -= max(py for _, py in self.pattern) // 2
+        return [(x + px, y + py) for px, py in self.pattern]
 
     def toggle_playing(self):
         self.playing = not self.playing
@@ -166,7 +200,10 @@ class App:
 
     def handle(self, event):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if self.board.collidepoint(event.pos):
+            if self.board.collidepoint(event.pos) and self.pattern:
+                for x, y in self.pattern_cells(event.pos):
+                    self.life.set(x, y)
+            elif self.board.collidepoint(event.pos):
                 self.paint = not self.life.is_alive(*self.cell_at(event.pos))
                 self.last_painted = None
                 self.paint_to(event.pos)
@@ -202,6 +239,8 @@ class App:
                 pygame.K_r: self.randomize,
                 pygame.K_c: self.clear,
                 pygame.K_f: self.center,
+                pygame.K_q: self.rotate_pattern,
+                pygame.K_ESCAPE: lambda: self.select_pattern(None),
                 pygame.K_EQUALS: lambda: self.zoom(1),
                 pygame.K_MINUS: lambda: self.zoom(-1),
                 pygame.K_UP: lambda: self.change_speed(1),
@@ -228,13 +267,16 @@ class App:
         for button in self.buttons:
             button.draw(surface, self.font, mouse_pos)
 
-        status = (f"Generation {self.life.generation}    Population {self.life.population}"
-                  "    Right-drag or scroll: move    Cmd+scroll: zoom    F: fit all")
+        if self.pattern_name:
+            hint = f"Click to paste {self.pattern_name}    Q: rotate    Esc: done"
+        else:
+            hint = "Right-drag or scroll: move    Cmd+scroll: zoom    F: fit all"
+        status = f"Generation {self.life.generation}    Population {self.life.population}    {hint}"
         text = self.font.render(status, True, MUTED)
-        surface.blit(text, text.get_rect(center=(self.size[0] // 2, 78)))
-        self.draw_board(surface)
+        surface.blit(text, text.get_rect(center=(self.size[0] // 2, 128)))
+        self.draw_board(surface, mouse_pos)
 
-    def draw_board(self, surface):
+    def draw_board(self, surface, mouse_pos):
         board, size = self.board, self.cell
         pygame.draw.rect(surface, BOARD, board)
         surface.set_clip(board)
@@ -263,6 +305,13 @@ class App:
                 rect = (sx + gap, sy + gap, max(2, screen_x(x + 1) - sx - gap),
                         max(2, screen_y(y + 1) - sy - gap))
                 pygame.draw.rect(surface, ALIVE, rect, border_radius=radius)
+
+        # Outline preview of the pattern under the mouse
+        if self.pattern and board.collidepoint(mouse_pos):
+            for x, y in self.pattern_cells(mouse_pos):
+                rect = (screen_x(x), screen_y(y), max(2, screen_x(x + 1) - screen_x(x)),
+                        max(2, screen_y(y + 1) - screen_y(y)))
+                pygame.draw.rect(surface, TEXT, rect, width=1)
         surface.set_clip(None)
 
 
